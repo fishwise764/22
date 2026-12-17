@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>接金币大作战</title>
+<style>
+  /* ========== 基础样式 ========== */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #1a1a2e;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  #gameWrap {
+    position: relative;
+    width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas {
+    display: block;
+    background: linear-gradient(180deg, #16213e 0%, #0f3460 60%, #1a1a2e 100%);
+    border-radius: 12px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+  }
+  /* ========== 覆盖层（开始/结束界面） ========== */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: rgba(15, 23, 42, 0.88);
+    color: #fff;
+    text-align: center;
+    padding: 24px;
+    z-index: 10;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h1 {
+    font-size: clamp(28px, 6vw, 42px);
+    letter-spacing: 2px;
+    color: #ffd166;
+    text-shadow: 0 2px 12px rgba(255, 209, 102, 0.4);
+  }
+  .overlay p.sub { font-size: 15px; color: #cbd5e1; line-height: 1.7; max-width: 320px; }
+  .score-board {
+    display: flex; gap: 28px; font-size: 18px; color: #e2e8f0;
+  }
+  .score-board b { color: #ffd166; font-size: 24px; }
+  button {
+    border: none; cursor: pointer;
+    font-size: 17px; font-weight: 600;
+    padding: 12px 30px; border-radius: 24px;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+    font-family: inherit;
+  }
+  button:active { transform: scale(0.95); }
+  .btn-primary {
+    background: linear-gradient(135deg, #ffd166, #f4a261);
+    color: #1a1a2e;
+    box-shadow: 0 6px 18px rgba(244, 162, 97, 0.4);
+  }
+  .btn-group {
+    display: flex; flex-wrap: wrap; gap: 12px; justify-content: center;
+    max-width: 360px;
+  }
+  .btn-secondary {
+    background: rgba(255,255,255,0.12);
+    color: #e2e8f0;
+    border: 1px solid rgba(255,255,255,0.2);
+    padding: 10px 18px; font-size: 14px;
+  }
+  .tip { font-size: 12px; color: #94a3b8; }
+</style>
+</head>
+<body>
+<div id="gameWrap">
+  <canvas id="game"></canvas>
+
+  <!-- 开始界面 -->
+  <div id="startScreen" class="overlay">
+    <h1>🪙 接金币大作战</h1>
+    <p class="sub">移动底部角色，接住掉落的金币加分，小心别碰到炸弹！<br>⏰ 时钟道具 +5 秒，但落点刁钻、下落飞快，极限走位才接得到！</p>
+    <div class="score-board">
+      <div>最高分<br><b id="startHighScore">0</b></div>
+      <div>时长<br><b>45s</b></div>
+    </div>
+    <button class="btn-primary" id="startBtn">开始游戏</button>
+    <p class="tip">电脑：← → 或 A / D 键　手机：按住屏幕左右拖动</p>
+  </div>
+
+  <!-- 结束界面 -->
+  <div id="endScreen" class="overlay hidden">
+    <h1>💥 游戏结束</h1>
+    <div class="score-board">
+      <div>本局得分<br><b id="finalScore">0</b></div>
+      <div>最高分<br><b id="finalHighScore">0</b></div>
+    </div>
+    <button class="btn-primary" id="restartBtn">再玩一次</button>
+    <div class="btn-group">
+      <!-- 变现预留按钮：当前仅弹提示，不接真实广告 -->
+      <button class="btn-secondary" id="adReviveBtn">📺 看广告复活</button>
+      <button class="btn-secondary" id="adDoubleBtn">✨ 双倍金币奖励</button>
+      <button class="btn-secondary" id="skinShopBtn">👕 皮肤商店</button>
+    </div>
+    <p class="tip">更多玩法与奖励功能敬请期待</p>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+ * 接金币大作战 · 单文件休闲小游戏
+ * 纯原生 HTML5 Canvas + JS，无外部依赖
+ * ===================================================================== */
+
+// ---------- 常量配置 ----------
+const GAME_DURATION = 45;          // 单局时长（秒）
+const PLAYER_WIDTH  = 84;          // 角色宽度
+const PLAYER_HEIGHT = 18;          // 角色高度
+const PLAYER_Y_OFFSET = 30;        // 角色距底部距离
+const COIN_SIZE     = 26;          // 金币尺寸
+const BOMB_SIZE     = 28;          // 炸弹尺寸
+const CLOCK_SIZE    = 24;          // 时钟道具尺寸（比金币更小，更难接）
+const CLOCK_INTERVAL = 5;          // 每隔 5 秒投放一个时钟
+const CLOCK_BONUS   = 5;           // 吃到后增加的秒数
+const CLOCK_SPEED_MIN = 260;       // 时钟下落速度下限（px/s，明显快于金币）
+const CLOCK_SPEED_MAX = 330;       // 时钟下落速度上限（px/s）
+const HIGH_SCORE_KEY = "coinCatcherHighScore";
+
+// ---------- Canvas 初始化 ----------
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+
+function resizeCanvas() {
+  const wrap = document.getElementById("gameWrap");
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = wrap.clientWidth;
+  H = wrap.clientHeight;
+  canvas.width  = W * DPR;
+  canvas.height = H * DPR;
+  canvas.style.width  = W + "px";
+  canvas.style.height = H + "px";
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+// ---------- 游戏状态 ----------
+const STATE = { START: "start", PLAYING: "playing", OVER: "over" };
+let state = STATE.START;
+
+let score = 0;
+let highScore = Number(localStorage.getItem(HIGH_SCORE_KEY) || 0);
+let timeLeft = GAME_DURATION;
+let lastFrameTime = 0;
+let spawnTimer = 0;
+let clockTimer = 0;               // 时钟投放计时
+let speedBoost = 0;              // 随时间加快的系数
+let items = [];                   // 掉落物数组
+let particles = [];               // 粒子特效
+let floaters = [];                // 漂浮提示文字（如 +5s）
+
+// ---------- 玩家 ----------
+const player = {
+  x: 0,
+  y: 0,
+  w: PLAYER_WIDTH,
+  h: PLAYER_HEIGHT,
+  speed: 360,                     // 电脑键盘移动速度 px/s
+  targetX: 0                      // 触屏目标位置
+};
+
+// ---------- DOM ----------
+const startScreen   = document.getElementById("startScreen");
+const endScreen     = document.getElementById("endScreen");
+const startBtn      = document.getElementById("startBtn");
+const restartBtn    = document.getElementById("restartBtn");
+const finalScoreEl  = document.getElementById("finalScore");
+const finalHighEl   = document.getElementById("finalHighScore");
+const startHighEl   = document.getElementById("startHighScore");
+const adReviveBtn   = document.getElementById("adReviveBtn");
+const adDoubleBtn   = document.getElementById("adDoubleBtn");
+const skinShopBtn  = document.getElementById("skinShopBtn");
+
+startHighEl.textContent = highScore;
+
+// ---------- 输入：键盘 ----------
+const keys = { left: false, right: false };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft"  || e.key === "a" || e.key === "A") keys.left = true;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = true;
+  if (state === STATE.START && (e.key === "Enter" || e.key === " ")) startGame();
+  if (state === STATE.OVER  && (e.key === "Enter" || e.key === " ")) startGame();
+});
+document.addEventListener("keyup", (e) => {
+  if (e.key === "ArrowLeft"  || e.key === "a" || e.key === "A") keys.left = false;
+  if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = false;
+});
+
+// ---------- 输入：触屏 / 鼠标 ----------
+let touchActive = false;
+function pointerX(clientX) {
+  const rect = canvas.getBoundingClientRect();
+  return clientX - rect.left;
+}
+function onPointerDown(e) {
+  touchActive = true;
+  const x = pointerX(e.touches ? e.touches[0].clientX : e.clientX);
+  player.targetX = x;
+}
+function onPointerMove(e) {
+  if (!touchActive) return;
+  const x = pointerX(e.touches ? e.touches[0].clientX : e.clientX);
+  player.targetX = x;
+}
+function onPointerUp() { touchActive = false; }
+
+canvas.addEventListener("touchstart", onPointerDown, { passive: true });
+canvas.addEventListener("touchmove",  onPointerMove, { passive: true });
+canvas.addEventListener("touchend",   onPointerUp);
+canvas.addEventListener("mousedown", onPointerDown);
+canvas.addEventListener("mousemove", onPointerMove);
+canvas.addEventListener("mouseup",  onPointerUp);
+canvas.addEventListener("mouseleave", onPointerUp);
+
+// ---------- 掉落物生成 ----------
+function spawnItem() {
+  // 随时间推进：炸弹概率提升、下落速度提升
+  const elapsed = GAME_DURATION - timeLeft;
+  const bombChance = Math.min(0.18 + elapsed / GAME_DURATION * 0.22, 0.42);
+  const isBomb = Math.random() < bombChance;
+  const size = isBomb ? BOMB_SIZE : COIN_SIZE;
+  const baseSpeed = 130 + elapsed / GAME_DURATION * 170;   // 130 → 300 px/s
+  const speed = baseSpeed + Math.random() * 60;
+
+  items.push({
+    type: isBomb ? "bomb" : "coin",
+    x: size / 2 + Math.random() * (W - size),
+    y: -size,
+    w: size,
+    h: size,
+    speed: speed,
+    vx: 0,
+    rot: 0,
+    rotSpeed: (Math.random() - 0.5) * 3
+  });
+}
+
+/**
+ * 时钟道具生成（高难度设计）：
+ * 1. 刷在玩家当前位置的对侧边缘区域，必须长距离横移才够得到；
+ * 2. 下落速度明显快于金币，反应窗口短；
+ * 3. 带横向漂移并在墙边反弹，目标边落边挪，需要提前预判；
+ * 只有把移动拉到极限、走位精准的玩家才能接到全部时钟。
+ */
+function spawnClock() {
+  const size = CLOCK_SIZE;
+  const leftZone  = [W * 0.08, W * 0.30];
+  const rightZone = [W * 0.70, W * 0.92];
+  // 玩家在左 → 刷右侧；玩家在右 → 刷左侧
+  const zone = player.x < W / 2 ? rightZone : leftZone;
+  const x = zone[0] + Math.random() * (zone[1] - zone[0]);
+  const speed = CLOCK_SPEED_MIN + Math.random() * (CLOCK_SPEED_MAX - CLOCK_SPEED_MIN); // 比金币更快
+  const vx = (Math.random() < 0.5 ? -1 : 1) * (100 + Math.random() * 60); // 横向漂移，需提前预判
+  items.push({
+    type: "clock",
+    x: x,
+    y: -size,
+    w: size,
+    h: size,
+    speed: speed,
+    vx: vx,
+    rot: 0,
+    rotSpeed: 0
+  });
+}
+
+// ---------- 粒子特效（接到道具时） ----------
+function spawnParticles(x, y, color) {
+  color = color || "#ffd166";
+  for (let i = 0; i < 8; i++) {
+    particles.push({
+      x: x, y: y,
+      vx: (Math.random() - 0.5) * 160,
+      vy: -Math.random() * 120,
+      life: 0.5,
+      color: color
+    });
+  }
+}
+
+// ---------- 碰撞检测（矩形相交） ----------
+function hitRect(a, b) {
+  return a.x - a.w / 2 < b.x + b.w / 2 &&
+         a.x + a.w / 2 > b.x - b.w / 2 &&
+         a.y < b.y + b.h &&
+         a.y + a.h > b.y;
+}
+
+// ---------- 开始 / 结束 ----------
+function resetGame() {
+  score = 0;
+  timeLeft = GAME_DURATION;
+  items = [];
+  particles = [];
+  floaters = [];
+  spawnTimer = 0;
+  clockTimer = 0;
+  speedBoost = 0;
+  player.x = W / 2;
+  player.targetX = player.x;
+  player.y = H - PLAYER_Y_OFFSET - player.h;
+  lastFrameTime = 0;
+}
+
+function startGame() {
+  resetGame();
+  state = STATE.PLAYING;
+  startScreen.classList.add("hidden");
+  endScreen.classList.add("hidden");
+}
+
+function gameOver() {
+  state = STATE.OVER;
+  if (score > highScore) {
+    highScore = score;
+    localStorage.setItem(HIGH_SCORE_KEY, String(highScore));
+  }
+  finalScoreEl.textContent = score;
+  finalHighEl.textContent = highScore;
+  startHighEl.textContent = highScore;
+  endScreen.classList.remove("hidden");
+}
+
+// ---------- 更新逻辑 ----------
+function update(dt) {
+  // 玩家移动：键盘
+  if (keys.left)  player.x -= player.speed * dt;
+  if (keys.right) player.x  += player.speed * dt;
+  // 触屏/鼠标：平滑跟随目标
+  if (touchActive) {
+    const dx = player.targetX - player.x;
+    player.x += dx * Math.min(1, dt * 12);
+  }
+  // 边界限制
+  player.x = Math.max(player.w / 2, Math.min(W - player.w / 2, player.x));
+
+  // 倒计时
+  timeLeft -= dt;
+  if (timeLeft <= 0) {
+    timeLeft = 0;
+    gameOver();
+    return;
+  }
+
+  // 生成掉落物：间隔逐渐缩短
+  const elapsed = GAME_DURATION - timeLeft;
+  const spawnInterval = Math.max(0.85 - elapsed / GAME_DURATION * 0.45, 0.35);
+  spawnTimer += dt;
+  if (spawnTimer >= spawnInterval) {
+    spawnTimer = 0;
+    spawnItem();
+  }
+
+  // 时钟道具：每 5 秒投放一个；场上已有未接走的时钟时不重复投放
+  clockTimer += dt;
+  const hasClock = items.some(it => it.type === "clock");
+  if (clockTimer >= CLOCK_INTERVAL && !hasClock) {
+    clockTimer = 0;
+    spawnClock();
+  }
+
+  // 更新掉落物
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    it.y += it.speed * dt;
+    // 时钟横向漂移，碰到左右墙反弹
+    if (it.type === "clock") {
+      it.x += it.vx * dt;
+      if (it.x < it.w / 2)       { it.x = it.w / 2;       it.vx =  Math.abs(it.vx); }
+      if (it.x > W - it.w / 2)  { it.x = W - it.w / 2;   it.vx = -Math.abs(it.vx); }
+    }
+    it.rot += it.rotSpeed * dt;
+
+    // 与玩家碰撞
+    if (hitRect(player, it)) {
+      if (it.type === "coin") {
+        score += 10;
+        spawnParticles(it.x, it.y, "#ffd166");
+        items.splice(i, 1);
+      } else if (it.type === "clock") {
+        // 吃到时钟：加 CLOCK_BONUS 秒
+        timeLeft += CLOCK_BONUS;
+        spawnParticles(it.x, it.y, "#4ecdc4");
+        floaters.push({ x: it.x, y: it.y, text: "+" + CLOCK_BONUS + "s", life: 0.9, color: "#4ecdc4" });
+        items.splice(i, 1);
+      } else {
+        gameOver();
+        return;
+      }
+      continue;
+    }
+    // 落出屏幕
+    if (it.y > H + it.h) items.splice(i, 1);
+  }
+
+  // 更新粒子
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 300 * dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  // 更新漂浮文字
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.life -= dt;
+    f.y -= 40 * dt;
+    if (f.life <= 0) floaters.splice(i, 1);
+  }
+}
+
+// ---------- 绘制 ----------
+function drawPlayer() {
+  const { x, y, w, h } = player;
+  // 身体
+  ctx.save();
+  ctx.translate(x, y);
+  // 底座
+  ctx.fillStyle = "#4ecdc4";
+  ctx.beginPath();
+  roundRect(-w / 2, 0, w, h, 8);
+  ctx.fill();
+  // 笑脸脸
+  ctx.fillStyle = "#ffeaa7";
+  ctx.beginPath();
+  ctx.arc(0, -14, 16, 0, Math.PI * 2);
+  ctx.fill();
+  // 眼睛
+  ctx.fillStyle = "#2d3436";
+  ctx.beginPath();
+  ctx.arc(-5, -16, 2.4, 0, Math.PI * 2);
+  ctx.arc(5, -16, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  // 嘴巴
+  ctx.strokeStyle = "#2d3436";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, -11, 5, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCoin(it) {
+  ctx.save();
+  ctx.translate(it.x, it.y);
+  ctx.rotate(it.rot);
+  // 金币外圈
+  ctx.fillStyle = "#ffd166";
+  ctx.beginPath();
+  ctx.arc(0, 0, it.w / 2, 0, Math.PI * 2);
+  ctx.fill();
+  // 内圈
+  ctx.fillStyle = "#f4a261";
+  ctx.beginPath();
+  ctx.arc(0, 0, it.w / 2 - 4, 0, Math.PI * 2);
+  ctx.fill();
+  // ￥符号
+  ctx.fillStyle = "#fff3d6";
+  ctx.font = "bold 15px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("¥", 0, 1);
+  ctx.restore();
+}
+
+function drawBomb(it) {
+  ctx.save();
+  ctx.translate(it.x, it.y);
+  ctx.rotate(it.rot);
+  // 弹体
+  ctx.fillStyle = "#2d3436";
+  ctx.beginPath();
+  ctx.arc(0, 2, it.w / 2, 0, Math.PI * 2);
+  ctx.fill();
+  // 高光
+  ctx.fillStyle = "rgba(255,255,255,0.18)";
+  ctx.beginPath();
+  ctx.arc(-6, -3, 5, 0, Math.PI * 2);
+  ctx.fill();
+  // 引信
+  ctx.strokeStyle = "#8d6e63";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, -it.w / 2 + 2);
+  ctx.lineTo(6, -it.w / 2 - 8);
+  ctx.stroke();
+  // 火花
+  ctx.fillStyle = "#ff6b6b";
+  ctx.beginPath();
+  ctx.arc(7, -it.w / 2 - 9, 4, 0, Math.PI * 2);
+  ctx.fill();
+  // 危险标志
+  ctx.fillStyle = "#ff6b6b";
+  ctx.font = "bold 15px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("!", 0, 4);
+  ctx.restore();
+}
+
+function drawClock(it) {
+  ctx.save();
+  ctx.translate(it.x, it.y);
+  // 青蓝色外圈
+  ctx.fillStyle = "#4ecdc4";
+  ctx.beginPath();
+  ctx.arc(0, 0, it.w / 2, 0, Math.PI * 2);
+  ctx.fill();
+  // 白色表盘
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath();
+  ctx.arc(0, 0, it.w / 2 - 3, 0, Math.PI * 2);
+  ctx.fill();
+  // 指针
+  ctx.strokeStyle = "#2d3436";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -it.w / 2 + 7);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(it.w / 2 - 8, 0);
+  ctx.stroke();
+  // 轴心
+  ctx.fillStyle = "#2d3436";
+  ctx.beginPath();
+  ctx.arc(0, 0, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFloaters() {
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "bold 16px sans-serif";
+  for (const f of floaters) {
+    ctx.globalAlpha = Math.max(0, Math.min(1, f.life * 1.5));
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.restore();
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawHUD() {
+  ctx.save();
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 18px sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText("🪙 " + score, 16, 16);
+
+  // 倒计时（右侧）
+  ctx.textAlign = "right";
+  const sec = Math.ceil(timeLeft);
+  ctx.fillText("⏱ " + sec + "s", W - 16, 16);
+
+  // 最高分（中间）
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "15px sans-serif";
+  ctx.fillText("最高 " + highScore, W / 2, 18);
+
+  // 时间条（吃到时钟加钟后可能超过初始时长，比例截断到 1）
+  const barW = W - 32;
+  const ratio = Math.min(1, timeLeft / GAME_DURATION);
+  ctx.fillStyle = "rgba(255,255,255,0.15)";
+  ctx.fillRect(16, 44, barW, 6);
+  ctx.fillStyle = ratio > 0.25 ? "#4ecdc4" : "#ff6b6b";
+  ctx.fillRect(16, 44, barW * ratio, 6);
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life * 2);
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  if (state === STATE.PLAYING || state === STATE.OVER) {
+    drawHUD();
+    drawPlayer();
+    for (const it of items) {
+      if (it.type === "coin") drawCoin(it);
+      else if (it.type === "bomb") drawBomb(it);
+      else drawClock(it);
+    }
+    drawParticles();
+    drawFloaters();
+  }
+}
+
+// ---------- 主循环 ----------
+function loop(ts) {
+  if (!lastFrameTime) lastFrameTime = ts;
+  let dt = (ts - lastFrameTime) / 1000;
+  lastFrameTime = ts;
+  if (dt > 0.05) dt = 0.05;   // 防止切后台后大步长穿透
+
+  if (state === STATE.PLAYING) update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// =====================================================================
+// 变现预留接入点（当前均为占位提示，不接真实广告 / 支付 / 登录）
+// =====================================================================
+
+/**
+ * AD_REVIVE_HOOK · 看广告复活
+ * 后续接入：调用激励视频广告 SDK，播放完成后清空炸弹、恢复生命值并继续本局。
+ * 当前占位：仅弹出提示。
+ */
+function adReviveHook() {
+  // TODO: 接入激励视频广告 → 成功回调后执行 reviveGame()
+  alert("功能预留");
+}
+
+/**
+ * AD_DOUBLE_HOOK · 双倍金币奖励
+ * 后续接入：观看广告后将本局金币得分翻倍（score * 2）并刷新显示。
+ * 当前占位：仅弹出提示。
+ */
+function adDoubleHook() {
+  // TODO: 接入广告 → 完成后 score = score * 2; 更新最高分与 HUD
+  alert("功能预留");
+}
+
+/**
+ * SKIN_SHOP_HOOK · 皮肤商店
+ * 后续接入：展示可切换的玩家外观皮肤，支持预览 / 解锁。
+ * 当前占位：仅弹出提示。
+ */
+function skinShopHook() {
+  // TODO: 接入皮肤列表页 / 商品展示，皮肤数据可存 localStorage 或后续接入后端
+  alert("功能预留");
+}
+
+/**
+ * PAY_HOOK · 支付解锁（付费皮肤 / 去广告等）
+ * 后续接入：下单、唤起支付、发货校验。当前占位：仅弹出提示。
+ * 注意：此处预留，不包含任何真实支付接口、SDK 或登录逻辑。
+ */
+function payHook() {
+  // TODO: 接入支付渠道 → 订单创建 → 支付回调 → 发货
+  alert("功能预留");
+}
+
+// 占位按钮绑定
+adReviveBtn.addEventListener("click",  adReviveHook);
+adDoubleBtn.addEventListener("click",   adDoubleHook);
+skinShopBtn.addEventListener("click",   skinShopHook);
+// 皮肤商店内的付费解锁入口统一走 PAY_HOOK（预留）
+// payHook() 供未来皮肤购买 / 去广告等付费按钮调用
+
+startBtn.addEventListener("click",  startGame);
+restartBtn.addEventListener("click", startGame);
+</script>
+</body>
+</html>
