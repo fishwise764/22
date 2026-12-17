@@ -133,6 +133,7 @@ const CLOCK_BONUS   = 5;           // 吃到后增加的秒数
 const CLOCK_SPEED_MIN = 780;       // 时钟下落速度下限（px/s，原为 260，已 ×3）
 const CLOCK_SPEED_MAX = 990;       // 时钟下落速度上限（px/s，原为 330，已 ×3）
 const HIGH_SCORE_KEY = "coinCatcherHighScore";
+const KEY_SPEED     = 1800;        // 键盘移动速度（px/s），约等于鼠标在 150px 距离上的瞬时速度
 
 // ---------- Canvas 初始化 ----------
 const canvas = document.getElementById("game");
@@ -174,7 +175,7 @@ const player = {
   y: 0,
   w: PLAYER_WIDTH,
   h: PLAYER_HEIGHT,
-  speed: 360,                     // 电脑键盘移动速度 px/s
+  speed: KEY_SPEED,               // 电脑键盘移动速度 px/s（原 360，已提升至与鼠标跟随同量级）
   targetX: 0                      // 触屏目标位置
 };
 
